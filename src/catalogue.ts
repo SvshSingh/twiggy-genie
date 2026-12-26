@@ -8,7 +8,8 @@ export interface SearchInput {
   exclude_allergens?: string[]; diet?: User['diet'];
 }
 
-const STOP = new Set(['a', 'an', 'the', 'some', 'something', 'food', 'dish', 'dishes', 'for', 'with', 'and', 'of', 'please', 'from', 'restaurant', 'me', 'i', 'want', 'order', 'get']);
+const STOP = new Set(['a', 'an', 'the', 'some', 'something', 'food', 'dish', 'dishes', 'for', 'with', 'and', 'of', 'please', 'from', 'restaurant', 'me', 'i', 'want', 'order', 'get',
+  'spicy', 'cheap', 'tasty', 'quick', 'light', 'jain', 'nice', 'good', 'best', 'breakfast', 'lunch', 'dinner', 'snack', 'meal']); // no dish or restaurant is named with these
 const words = (s: string) => (s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).map(w => (w.length > 3 ? w.replace(/s$/, '') : w));
 
 export const restaurantView = (r: Restaurant, user: User) => ({
@@ -27,6 +28,7 @@ export async function searchRestaurants(db: Queryable, user: User, f: SearchInpu
   const dishes = await db.query<Dish>('SELECT d.* FROM dishes d JOIN restaurants r ON r.id=d.restaurant_id WHERE r.city=$1', [user.city]);
   const byId = new Map(restaurants.map(r => [r.id, r]));
   const terms = words(f.query ?? '').filter(w => !STOP.has(w));
+  if (/\bspicy\b/i.test(f.query ?? '') && !/\b(less|not|non|mild)\b/i.test(f.query!) && f.min_spice === undefined && f.max_spice === undefined) f = { ...f, min_spice: 3 };
   const extra: Constraints = { avoid_allergens: f.exclude_allergens, diet: f.diet };
   const blocked: Record<string, number> = {};
   let closedMatches = 0, overLimits = 0;

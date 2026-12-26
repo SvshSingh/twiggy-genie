@@ -16,8 +16,11 @@ export function replyFaults(said: string, reply: string, city: string, restauran
   const names = dishes.filter(d => ids.has(d.restaurant_id)).map(d => d.name.toLowerCase());
   const has = (text: string, c: string) => new RegExp(`\\b${c.replace(/s$/, '')}s?\\b`, 'i').test(text);
 
+  // "No restaurant in Hyderabad sells Chinese" is the truth, not an offer.
+  const offers = reply.split(/(?<=[.!?])\s+|\n+/).map(s => s.replace(/\b(?:no|not|n't)\b[^,;]*\b(?:sells?|serves?|ha(?:s|ve))\b[^,;.]*/i, '')).join(' ');
+
   // "Healthy" and "Biryani" are also ordinary words in a reply, so they are not treated as a cuisine offer.
-  for (const c of CUISINES) if (!cuisines.has(c) && !['Healthy', 'Biryani'].includes(c) && has(reply, c) && !has(said, c)) out.push(`offered ${c}, which ${city} does not sell`);
+  for (const c of CUISINES) if (!cuisines.has(c) && !['Healthy', 'Biryani'].includes(c) && has(offers, c) && !has(said, c)) out.push(`offered ${c}, which ${city} does not sell`);
   for (const [, kind, food] of reply.matchAll(/\b(veg|chicken|fish|prawn|paneer|mutton)\s+(fried rice|biryani|curry)\b/gi)) {
     const words = `${kind} ${food}`.toLowerCase();
     if (!said.toLowerCase().includes(words) && !names.some(n => n.includes(kind!.toLowerCase()) && n.includes(food!.toLowerCase()))) out.push(`offered ${words}, which ${city} does not sell`);

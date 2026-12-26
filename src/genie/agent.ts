@@ -1,14 +1,14 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { getUser, newId } from '../auth.js';
-import { cartView, loadCart } from '../cart.js';
+import { cartHash, cartView, loadCart } from '../cart.js';
 import { config } from '../config.js';
 import type { Db } from '../db.js';
 import type { Constraints } from '../domain.js';
 import { AppError } from '../errors.js';
 import { createMcpServer } from '../mcp.js';
 import { openAiCompatible, type Llm, type Message, type ToolDef, type Usage } from './llm.js';
-import { isPlainYes, mergeConstraints, readConstraints, readLanguage, type Language } from './rules.js';
+import { claimsPlaced, isPlainYes, mergeConstraints, readConstraints, readLanguage, type Language } from './rules.js';
 
 const MAX_STEPS = 10;
 const HISTORY = 40;
@@ -18,7 +18,15 @@ export type GenieEvent =
   | { type: 'tool_start'; id: string; name: string; args: unknown } | { type: 'tool_end'; id: string; ok: boolean; result: any; ms: number }
   | { type: 'preview'; preview: any } | { type: 'done'; usage: Usage; tool_calls: number } | { type: 'error'; message: string };
 
-interface State { turn: number; pending?: { id: string; turn: number }; constraints: Constraints; language?: Language }
+interface State { turn: number; /** The preview waiting for a yes: when it was shown, and exactly which cart it was for. */ pending?: { id: string; turn: number; hash?: string }; ordered?: boolean; constraints: Constraints; language?: Language }
+
+/** Said instead of a reply that claims an order which does not exist. */
+const notPlaced = (language: Language, cart: ReturnType<typeof cartView>) => {
+  const what = cart.items.map(i => `${i.quantity} × ${i.name}`).join(', ');
+  if (language === 'Hindi') return cart.items.length ? `ऑर्डर अभी नहीं हुआ है। आपके कार्ट में ${what} है, कुल ₹${cart.total}। क्या मैं ऑर्डर कर दूँ?` : 'ऑर्डर नहीं हुआ है और आपका कार्ट खाली है।';
+  if (language === 'Hinglish') return cart.items.length ? `Order abhi place nahi hua hai. Aapke cart mein ${what} hai, total ₹${cart.total}. Kya main order kar doon?` : 'Order place nahi hua hai, aur aapka cart khaali hai.';
+  return cart.items.length ? `Your order has not been placed yet. Your cart has ${what} for ₹${cart.total}. Shall I place the order?` : 'No order has been placed, and your cart is empty.';
+};
 
 const systemPrompt = (ctx: object, language: Language) => `You are Genie, the ordering assistant of the food delivery app Twiggy. Prices are in rupees (₹).
 
@@ -27,13 +35,14 @@ ASK OR ACT
 - Ask exactly ONE short question, and call no tools, when nothing can be searched for ("something nice", "I'm hungry"), or when the message refers to something missing ("make it two" with an empty cart).
 - When search returns exact_match=false, the dish or restaurant asked for does not exist in this city. Say that, offer the similar options, and do not add one until the user picks it.
 - When search returns a note, that is the reason nothing (or nothing exact) was found. Give that reason in your own words and no other: never say something is closed or unavailable "right now" when the note says it is not sold in the city.
-- Suggest only dishes that appear in tool results (restaurants or alternatives) and cuisines listed in cuisines_in_city. Never suggest one from general knowledge.
+- Suggest only dishes that appear in tool results (restaurants or alternatives) and cuisines listed in cuisines_in_city. Never suggest one from general knowledge; before any search, name cuisines only.
 - If the user names a restaurant that search cannot find, say so and offer close options; do not silently pick another.
 
 ORDERING
 - "Order X", "I want X", "get me X": search, add the best match, call preview_order, then show the preview and ask for a yes. "For two" means quantity 2. Otherwise, when the user is only browsing, list up to 3 options.
 - A limit such as "under 300" applies to the whole order total. Always respect a delivery time limit with max_eta_minutes. "Spicy" means min_spice 3; "less spicy" means max_spice below the current dish.
 - "Make it two" sets the quantity to 2 with update_cart_item. For a swap, search first, then set the old dish to 0 and add the new one (use replace_cart if it is from another restaurant and the user asked for the swap). After any cart change, call preview_order again.
+- When the user says yes to a preview, call place_order straight away. Do not call preview_order again.
 - Never say an order is placed unless place_order returned status PLACED. On SECOND_CONFIRMATION_REQUIRED, state the total and ask once more.
 - For "my usual", call get_usual_orders.
 
@@ -72,7 +81,7 @@ export async function runGenie(db: Db, userId: string, input: { conversationId?:
     const id = input.conversationId ?? newId('cnv');
     const [saved] = input.conversationId ? await db.query<{ messages: Message[]; state: State }>('SELECT messages,state FROM conversations WHERE id=$1 AND user_id=$2', [id, userId]) : [];
     if (input.conversationId && !saved) throw new AppError('NOT_FOUND', 'Conversation not found', 404);
-    const state: State = { turn: (saved?.state.turn ?? 0) + 1, pending: saved?.state.pending, constraints: mergeConstraints(saved?.state.constraints ?? {}, readConstraints(input.message)), language: readLanguage(input.message) ?? saved?.state.language };
+    const state: State = { turn: (saved?.state.turn ?? 0) + 1, pending: saved?.state.pending, ordered: saved?.state.ordered, constraints: mergeConstraints(saved?.state.constraints ?? {}, readConstraints(input.message)), language: readLanguage(input.message) ?? saved?.state.language };
     const messages: Message[] = [...(saved?.messages ?? []), { role: 'user', content: input.message }];
     emit({ type: 'conversation', id });
 
@@ -83,12 +92,15 @@ export async function runGenie(db: Db, userId: string, input: { conversationId?:
     const tools: ToolDef[] = (await client.listTools()).tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } }));
 
     const user = await getUser(db, userId);
+    const cuisines = (await db.query<{ cuisine: string }>('SELECT DISTINCT cuisine FROM restaurants WHERE city=$1 ORDER BY cuisine', [user.city])).map(r => r.cuisine);
     const cart = cartView(await loadCart(db, userId));
     const system: Message = { role: 'system', content: systemPrompt({
-      user: { name: user.name, city: user.city, diet: user.diet, allergens: user.allergens, usual_budget: user.budget }, now: mealTime(),
+      user: { name: user.name, city: user.city, diet: user.diet, allergens: user.allergens, usual_budget: user.budget }, cuisines_in_city: cuisines, now: mealTime(),
       cart_now: cart.items.length ? cart : 'empty', limits_stated_in_chat: state.constraints, preview_waiting_for_yes: Boolean(state.pending),
     }, state.language ?? 'English') };
 
+    const hashNow = async () => cartHash(await loadCart(db, userId));
+    let sawOrder = false; // this turn read a real order, so talking about it is fine
     const callTool = async (name: string, args: Record<string, any>) => {
       const k = state.constraints;
       const blocked = (code: string, message: string) => ({ ok: false, result: { error: { code, message } } });
@@ -110,15 +122,20 @@ export async function runGenie(db: Db, userId: string, input: { conversationId?:
         if (!isPlainYes(input.message)) return blocked('NEEDS_USER_YES', 'The last message was not a clear yes. Ask the user to confirm.');
         args.confirmation_id = state.pending.id;
       }
+      // A fresh preview would cancel the one the user has just agreed to, and waste their yes.
+      if (name === 'preview_order' && state.pending?.hash && state.pending.turn < state.turn && isPlainYes(input.message) && state.pending.hash === await hashNow())
+        return blocked('PREVIEW_STILL_VALID', 'The cart has not changed since the preview the user answered. If they agreed to it, call place_order now.');
       const res: any = await client.callTool({ name, arguments: args });
       const result = res.structuredContent ?? safeJson(res.content?.[0]?.text);
       if (!res.isError) {
-        if (name === 'preview_order') { state.pending = { id: result.confirmation_id, turn: state.turn }; emit({ type: 'preview', preview: result }); }
+        if (name === 'preview_order') { state.pending = { id: result.confirmation_id, turn: state.turn, hash: await hashNow() }; state.ordered = false; emit({ type: 'preview', preview: result }); }
         if (name === 'place_order') {
-          state.pending = result.confirmation_id ? { id: result.confirmation_id, turn: state.turn } : undefined;
+          state.pending = result.confirmation_id ? { id: result.confirmation_id, turn: state.turn, hash: await hashNow() } : undefined;
+          state.ordered = result.status === 'PLACED';
           if (result.status === 'PLACED') state.constraints = { avoid_allergens: k.avoid_allergens, diet: k.diet }; // the spending limit was for that order
         }
-        if (name === 'add_to_cart' || name === 'update_cart_item') state.pending = undefined;
+        if (name === 'add_to_cart' || name === 'update_cart_item') { state.pending = undefined; state.ordered = false; }
+        if (name === 'track_order' || name === 'cancel_order') sawOrder = true;
       } else if (name === 'place_order') state.pending = undefined;
       return { ok: !res.isError, result };
     };
@@ -133,8 +150,14 @@ export async function runGenie(db: Db, userId: string, input: { conversationId?:
         if (++retries > 2) throw new AppError('LLM_UNAVAILABLE', 'The assistant was cut off. Please try again.', 502);
         continue;
       }
-      const text = reply.text || (reply.toolCalls.length ? null : 'Sorry, I lost my train of thought. Could you say that again?');
+      let text = reply.text || (reply.toolCalls.length ? null : 'Sorry, I lost my train of thought. Could you say that again?');
       if (!reply.text && text) emit({ type: 'text', text });
+      // The prompt forbids claiming an order that was not placed; this makes it impossible.
+      if (text && !reply.toolCalls.length && !state.ordered && !sawOrder && claimsPlaced(text)) {
+        console.warn('replaced a false claim that an order was placed');
+        text = notPlaced(state.language ?? 'English', cartView(await loadCart(db, userId)));
+        emit({ type: 'text_reset' }); emit({ type: 'text', text });
+      }
       messages.push({ role: 'assistant', content: text, ...(reply.toolCalls.length ? { tool_calls: reply.toolCalls } : {}) });
       if (!reply.toolCalls.length) { finished = true; break; }
       if (reply.text) emit({ type: 'text_reset' }); // interim narration, replaced by the final answer

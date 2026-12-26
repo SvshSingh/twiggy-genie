@@ -12,14 +12,14 @@ const llm: Llm = async (messages, _tools, onText) => {
   if (typeof next === 'string') { onText(next); return { text: next, toolCalls: [], usage: { input: 10, output: 5 } }; }
   return { text: '', toolCalls: [{ id: `c${script.length}`, type: 'function', function: { name: next[0], arguments: JSON.stringify(next[1]) } }], usage: { input: 10, output: 5 } };
 };
-let s: TestServer, token: string, conv: string | undefined;
+let s: TestServer, token: string, conv: string | undefined, caller = 0; // each test gets its own address, so the chat rate limit does not add up
 beforeAll(async () => { s = await startServer(llm); }, 60_000);
 afterAll(() => s.stop());
-beforeEach(async () => { conv = undefined; token = await s.token({ diet: 'nonveg', allergens: [], city: 'Bengaluru', budget: 500 }); });
+beforeEach(async () => { conv = undefined; caller++; token = await s.token({ diet: 'nonveg', allergens: [], city: 'Bengaluru', budget: 500 }); });
 
 async function say(message: string, ...replies: typeof script) {
   script = replies;
-  const text = await (await s.post('/api/chat', { conversation_id: conv, message }, token)).text();
+  const text = await (await fetch(`${s.base}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'x-forwarded-for': `10.0.0.${caller}` }, body: JSON.stringify({ conversation_id: conv, message }) })).text();
   const events = text.split('\n\n').filter(x => x.startsWith('data:')).map(x => JSON.parse(x.slice(5)));
   conv = events.find(e => e.type === 'conversation')?.id ?? conv;
   return { events, results: events.filter(e => e.type === 'tool_end'), error: events.find(e => e.type === 'error') };
@@ -67,4 +67,39 @@ test('a reply cut off mid-sentence is thrown away and asked for again, at most t
   await say('ok then', 'hi');
   expect(JSON.stringify(lastMessages)).not.toContain('No restaurant in"');
   expect((await say('again please', { cut: 'a' }, { cut: 'b' }, { cut: 'c' })).error.message).toContain('cut off');
+});
+
+const reply = (events: any[]) => events.slice(events.findLastIndex(e => e.type === 'text_reset') + 1).filter(e => e.type === 'text').map(e => e.text).join('');
+
+test('a yes still counts when the model previews again instead of ordering', async () => {
+  await say('order D0002', ['add_to_cart', { dish_id: 'D0002' }], ['preview_order', {}], 'Shall I?');
+  const a = await say('yes, place it', ['preview_order', {}], ['place_order', { confirmation_id: 'x' }], 'Your order has been placed.');
+  expect(a.results.map(r => r.result.error?.code ?? r.result.status)).toEqual(['PREVIEW_STILL_VALID', 'PLACED']);
+  expect(reply(a.events)).toBe('Your order has been placed.');
+  expect(reply((await say('thanks', 'Enjoy! Your order is on its way.')).events)).toBe('Enjoy! Your order is on its way.');
+});
+
+test('the second yes above ₹2000 also survives a repeated preview', async () => {
+  await say('six dosas', ['add_to_cart', { dish_id: 'D0001', quantity: 6 }], ['preview_order', {}], 'Confirm?');
+  await say('yes', ['place_order', { confirmation_id: 'x' }], 'Again?');
+  const a = await say('yes', ['preview_order', {}], ['place_order', { confirmation_id: 'x' }], 'ok');
+  expect(a.results[1].result.status).toBe('PLACED');
+});
+
+test('a yes does not carry over to a cart that changed after the preview', async () => {
+  await say('order D0002', ['add_to_cart', { dish_id: 'D0002' }], ['preview_order', {}], 'Shall I?');
+  const post = await fetch(s.base + '/api/cart/items/D0002', { method: 'PATCH', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ quantity: 2 }) });
+  expect(post.ok).toBe(true);
+  const a = await say('yes', ['preview_order', {}], ['place_order', { confirmation_id: 'x' }], 'Order placed!');
+  expect(a.results[1].result.error.code).toBe('NEEDS_USER_YES');
+  expect(reply(a.events)).toContain('has not been placed yet');
+});
+
+test('a claim that an order was placed is replaced when there is no order', async () => {
+  await say('order D0002', ['add_to_cart', { dish_id: 'D0002' }], ['preview_order', {}], 'Shall I?');
+  const a = await say('yes', 'Your order has been placed successfully.');
+  expect(reply(a.events)).toContain('has not been placed yet');
+  await say('hm', 'ok');
+  expect(JSON.stringify(lastMessages)).not.toContain('placed successfully');
+  expect((await say('yes', ['place_order', { confirmation_id: 'x' }], 'Order placed!')).results[0].result.status).toBe('PLACED');
 });

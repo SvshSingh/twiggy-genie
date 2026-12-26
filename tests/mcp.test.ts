@@ -180,3 +180,14 @@ test('a blank order id means the latest order when tracking, and never cancels a
   expect((await call('cancel_order', { order_id: ' ' })).error).not.toBeNull();
   expect((await call('track_order')).data.status).not.toBe('CANCELLED');
 });
+
+test('"spicy" in the query is a spice filter, not a dish name', async () => {
+  const call = await s.login(any);
+  const { data } = await call('search_restaurants', { query: 'spicy' });
+  expect(data).toMatchObject({ exact_match: true, note: null });
+  const dishes = data.restaurants.flatMap((r: any) => r.matching_dishes);
+  expect(dishes.length).toBeGreaterThan(0);
+  expect(dishes.every((d: any) => d.spice_level >= 3)).toBe(true);
+  expect((await call('search_restaurants', { query: 'spicy masala dosa' })).data.exact_match).toBe(true);
+  expect((await call('search_restaurants', { query: 'light jain lunch' })).data).toMatchObject({ exact_match: true, note: null });
+});

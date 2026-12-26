@@ -2,10 +2,18 @@
 import { lookupAllergen, type Constraints } from '../domain.js';
 
 const YES = /\b(yes|yep|yeah|yup|ya|ok|okay|sure|confirm|confirmed|go ahead|do it|place (it|the order|my order)|order it|ha{1,2}n?|haanji|ji|theek hai|thik hai|kar ?do|kardo|mangwa ?do|manga ?do|bilkul)\b/i;
-const NOT_A_PLAIN_YES = /\b(no|not|don'?t|dont|never|nahi|nahin|mat|wait|ruko|stop|cancel|but|lekin|change|instead|swap|replace|add|remove|make it|also|actually|without|if)\b|\?/i;
+const NOT_A_PLAIN_YES = /\b(no|not|don'?t|dont|never|nahi|nahin|mat|wait|ruko|stop|cancel|but|lekin|change|instead|swap|replace|add|remove|make it|also|actually|without|if|show|see|find|search|forget|later|other|another|different|what|which|how)\b|\?/i;
 
 /** Only a short, unconditional yes may place an order. "yes but make it two" is an edit, not consent. */
 export const isPlainYes = (text: string) => text.trim().split(/\s+/).length <= 12 && YES.test(text) && !NOT_A_PLAIN_YES.test(text);
+
+const PLACED = new RegExp([
+  String.raw`\border\b[^.!?\n]*\b(?:placed|confirmed|complete|on (?:its|the) way)\b`, String.raw`\bit(?:'s| is| has been)\b[^.!?\n]*\b(?:placed|confirmed|on (?:its|the) way)\b`,
+  String.raw`\b(?:placed|confirmed)\b[^.!?\n]*\border\b`, String.raw`\b(?:order|place|confirm)\b[^.!?\n]*\b(?:ho ga(?:ya|yi)|kar di(?:ya|yi)?)\b`, 'ऑर्डर[^.!?।\\n]*(?:हो गया|कर दिया)',
+].join('|'), 'i');
+const NOT_YET = /\b(?:not|never|before|once|until|after|when|if|can|could|shall|should|would|will be|want|ready|to be|nahi|nahin|yet)\b|n't\b|नहीं|\?/i;
+/** Does this reply tell the user that an order went through? Questions, conditions and denials do not count. */
+export const claimsPlaced = (reply: string) => reply.replace(/\*/g, '').replace(/’/g, "'").split(/(?<=[.!?।])\s+|\n+/).some(s => PLACED.test(s) && !NOT_YET.test(s));
 
 // Roman-script Hindi words that are not also English words or dish names. "main", "do", "to" and "se" are left out on purpose.
 const HINDI = /[\u0900-\u097F]+|\b(hai|hain|kya|nahi|nahin|mujhe|muje|chahiye|chahte|chahenge|karo|karna|kardo|kar|mein|aap|aapko|aapka|kuch|kuchh|accha|acha|khana|yaar|bhai|bhej|mangwa|manga|mangao|wala|wali|aur|abhi|liye|haan|haanji|ji|theek|thik|raat|bhook|bhi|koi|yahan|sakte|dikhao|batao|lekin|bina|andar)\b/gi;

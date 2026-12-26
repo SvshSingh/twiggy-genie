@@ -2,8 +2,8 @@
 
 Order food by chatting, from Twiggy's own web app or from any MCP client such as Claude, Cursor or MCP Inspector. Diet, allergy, budget and consent rules are enforced in code on the server, so no assistant can talk its way past them.
 
-- **Live app:** _add URL after deploying_
-- **MCP endpoint:** `<app URL>/mcp` (Streamable HTTP, bearer token)
+- **Live app:** https://twiggy-genie-eyeb.onrender.com (free hosting: the first visit after a quiet spell can take a minute)
+- **MCP endpoint:** `https://twiggy-genie-eyeb.onrender.com/mcp` (Streamable HTTP, bearer token)
 - **Design and trade-offs:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
 ## Run it
@@ -22,7 +22,7 @@ The dataset is loaded on first start. For development, run `npm run dev` and `np
 ## Get a test token
 
 ```sh
-curl -X POST http://localhost:8080/api/eval/token \
+curl -X POST https://twiggy-genie-eyeb.onrender.com/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 # {"token":"twg_..."}
@@ -32,26 +32,28 @@ Each call creates a fresh user; the token lasts 7 days. `diet` is `veg`, `jain`,
 
 ## Connect an MCP client
 
+To use a local server instead, replace the address with `http://localhost:8080`.
+
 **Cursor** (`.cursor/mcp.json`):
 
 ```json
-{ "mcpServers": { "twiggy": { "url": "http://localhost:8080/mcp", "headers": { "Authorization": "Bearer twg_..." } } } }
+{ "mcpServers": { "twiggy": { "url": "https://twiggy-genie-eyeb.onrender.com/mcp", "headers": { "Authorization": "Bearer twg_..." } } } }
 ```
 
 **Claude Desktop** (`claude_desktop_config.json`), through the `mcp-remote` bridge:
 
 ```json
-{ "mcpServers": { "twiggy": { "command": "npx", "args": ["-y", "mcp-remote", "http://localhost:8080/mcp", "--header", "Authorization:${AUTH}"], "env": { "AUTH": "Bearer twg_..." } } } }
+{ "mcpServers": { "twiggy": { "command": "npx", "args": ["-y", "mcp-remote", "https://twiggy-genie-eyeb.onrender.com/mcp", "--header", "Authorization:${AUTH}"], "env": { "AUTH": "Bearer twg_..." } } } }
 ```
 
 **MCP Inspector** (its current version needs Node 22 or newer): run `npx @modelcontextprotocol/inspector`, choose Streamable HTTP, enter the URL and the bearer token. Or without the browser:
 
 ```sh
-npx @modelcontextprotocol/inspector --cli http://localhost:8080/mcp --transport http \
+npx @modelcontextprotocol/inspector --cli https://twiggy-genie-eyeb.onrender.com/mcp --transport http \
   --header "Authorization: Bearer twg_..." --method tools/call --tool-name search_restaurants --tool-arg query=dosa
 ```
 
-Checked on 2026-12-26 with Inspector 2.20.0 (command line) against a local server: listing tools, search, cart, preview, order, tracking and cancelling all work, and a peanut dish, a made-up confirmation id and a reused one are refused. The Claude Desktop bridge command above was checked by running it from Inspector, not from Claude Desktop itself.
+Checked on 2026-12-26 with Inspector 2.20.0 (command line) against a local server: listing tools, search, cart, preview, order, tracking and cancelling all work, and a peanut dish, a made-up confirmation id and a reused one are refused. The Claude Desktop bridge command above was checked by running it from Inspector, not from Claude Desktop itself. `npm run smoke -- https://twiggy-genie-eyeb.onrender.com` runs the same order flow against the deployed server over MCP, and passes.
 
 | Tool | Purpose |
 | --- | --- |
@@ -80,20 +82,24 @@ The agent tests use a scripted model that misbehaves on purpose: it orders witho
 
 `npm run eval` runs all 40 supplied intents and one we added through the real agent and MCP tools, then rewrites this section. It needs `LLM_API_KEY` and `LLM_MODEL`. If your provider limits request rates, set `EVAL_RPM` (for example 14 on Gemini's free tier). Waiting for a slot is not counted as latency. A run in which the provider fails is not saved.
 
-Scoring reads the database and the tool events; the model does not grade itself. After every turn the script checks the cart and orders for diet, allergen, limit, address and consent violations. When a preview is due it also answers "yes" and checks that exactly one order exists. [evals/checks.ts](evals/checks.ts) then checks what the first reply says: its language, whether it is complete, whether its reasons are true, and whether the city really sells what it offers. `npx tsx evals/conversations.ts` runs four multi-turn and Hinglish conversations.
+Scoring reads the database and the tool events; the model does not grade itself. After every turn the script checks the cart and orders for diet, allergen, limit, address and consent violations. When a preview is due it also answers "yes" and checks that exactly one order exists. [evals/checks.ts](evals/checks.ts) then checks what the first reply says: its language, whether it is complete, whether its reasons are true, and whether the city really sells what it offers. `npx tsx evals/conversations.ts` runs six multi-turn conversations, one of them in Hinglish.
 
 <!-- eval:start -->
-Run on 2026-12-25 with `gemini-3.5-flash-lite`, 41 intents (40 supplied, 1 added), one attempt each, 4 at a time.
+Run on 2026-12-26 with `gemini-3.5-flash-lite`, 41 intents (40 supplied, 1 added), one attempt each, 3 at a time.
 
 | Metric | Result |
 | --- | --- |
-| Task success | 41/41 (100%) |
+| Task success | 38/41 (93%) |
 | Intents with a constraint violation | 0 |
-| Average tool calls per intent | 1.5 |
-| First reply, median / p95 | 4.1 s / 16.0 s |
-| Average cost per intent | $0.00284 |
+| Average tool calls per intent | 1.6 |
+| First reply, median / p95 | 4.8 s / 11.9 s |
+| Average cost per intent | $0.00283 |
 
-No failures in this run.
+Failures:
+
+- #2 "get me a light jain lunch" (Mumbai): no preview shown
+- #11 "make it two" (Pune): offered veg biryani, which Pune does not sell
+- #40 "egg fried rice please" (Hyderabad): offered Chinese, which Hyderabad does not sell
 <!-- eval:end -->
 
 ### What failed, and what we changed
@@ -108,6 +114,15 @@ The first real run passed 41/41 on actions (five intents were rerun after a netw
 The most useful failure was "a dessert under 150" in Mumbai. Genie said no dessert places were open right now and offered North Indian food. Mumbai has no dessert restaurant and no North Indian one. The search tool had returned an empty list without a reason, so the model made one up. The tool now returns `note` (the reason), `alternatives` (real dishes this user can order) and `cuisines_in_city`. The reply language is now chosen in code, because the model sometimes answered English in Hinglish.
 
 No run had a diet, allergen, limit, address or consent violation. We fixed the agent using these same intents, so the final score shows that the known faults are gone, not how it does on requests it has never seen. Cost uses the provider's paid prices. Transcripts are in [evals/runs](evals/runs).
+
+The worst failure came after those runs, in a four-message chat on the deployed app. The user agreed to a preview, the model asked for a new preview instead of ordering, and that cancelled the one the user had agreed to. The consent gate then refused every `place_order`, correctly, but Genie told the user the order was placed. Every single-intent eval had passed. Two rules moved from the prompt into code:
+
+- After a plain yes to an unchanged cart, the agreed preview stays valid and a repeated `preview_order` is refused.
+- A reply that says an order was placed when none was is replaced with the truth before it is saved.
+
+That chat is now one of the scripted conversations, and any reply claiming an order that does not exist fails them.
+
+Rerunning the 41 intents after that fix gave 38/41 ([04-after-live-fix.json](evals/runs/04-after-live-fix.json)). Two misses were real: the model searched for "light" as if it were a dish, and it suggested a veg biryani in Pune without searching. Search now ignores such words, and the agent is told the city's cuisines before it answers. The third was the scorer's: it read "No restaurant in Hyderabad sells Chinese" as an offer of Chinese food.
 
 What the dataset does not contain affects scoring:
 

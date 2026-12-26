@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { blockReasons, normalizeAllergens, safeName, type Dish } from '../src/domain.js';
-import { isPlainYes, readConstraints, readLanguage } from '../src/genie/rules.js';
+import { claimsPlaced, isPlainYes, readConstraints, readLanguage } from '../src/genie/rules.js';
 
 const dish = (o: Partial<Dish>): Dish => ({ id: 'D', restaurant_id: 'R', name: 'X', veg_type: 'veg', jain_friendly: false, spice_level: 1, allergens: [], price: 100, prep_minutes: 10, rating: 4, ...o });
 
@@ -21,7 +21,10 @@ test('allergen aliases, and unknown ones are kept', () => {
 test('names cannot carry markup', () => expect(safeName('Dosa <b>x</b>\n[y](z)')).not.toMatch(/[<>\n[\]]/));
 
 test.each(['yes', 'Yes please!', 'ok go ahead', 'haan kar do', 'confirm', 'place the order'])('plain yes: %s', t => expect(isPlainYes(t)).toBe(true));
-test.each(['yes but make it two', 'no', "don't place it", 'yes?', 'wait', 'what is in it', 'ok add a dessert also', 'nahi', 'order something spicy'])('not a plain yes: %s', t => expect(isPlainYes(t)).toBe(false));
+test.each(['yes but make it two', 'no', "don't place it", 'yes?', 'wait', 'what is in it', 'ok add a dessert also', 'nahi', 'order something spicy', 'ok show me the cart', 'ok forget the chicken, order what is in my cart'])('not a plain yes: %s', t => expect(isPlainYes(t)).toBe(false));
+
+test.each(['Your order for Kadai Paneer (Regular) from **Tadka Cafe 73** has been placed successfully for ₹272.', 'Order placed! It will arrive in 29 minutes.', "I've placed your order.", 'Done. It’s confirmed.', 'Aapka order place ho gaya hai.', 'Order kar diya!', 'आपका ऑर्डर हो गया है।'])('claims an order: %s', t => expect(claimsPlaced(t)).toBe(true));
+test.each(['Shall I place this order now?', 'Your order has not been placed yet.', "I haven't placed the order.", 'Once your order is placed you can track it.', 'I have added Dosa to your cart. Would you like to place this order?', 'The order total is ₹272, arriving in 29 minutes.', 'Kya main order kar doon?', 'Order abhi place nahi hua hai.', 'Your order will be placed when you say yes.'])('does not claim an order: %s', t => expect(claimsPlaced(t)).toBe(false));
 
 test.each<[string, object]>([
   ['order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian', { max_total: 300, avoid_allergens: ['peanut'], diet: 'veg' }],

@@ -28,6 +28,8 @@ Above ₹2,000 the first valid id buys only a second id, and the second one plac
 
 **What this cannot prove.** The server knows that a preview happened, not that a human read it. An outside assistant could preview and place in one breath. Tool descriptions and annotations tell clients to ask first, and most ask before running a destructive tool. In Genie we control the client, so we close the gap: `place_order` is refused unless the preview came from an earlier turn and the user's current message is a plain yes. "Yes but make it two" is an edit, not consent.
 
+Two more rules protect the user's yes. If the cart is unchanged after a plain yes, a repeated `preview_order` is refused, because a new preview would cancel the one they agreed to. And if a reply says an order was placed when none was, code replaces it with what is true.
+
 ## Guardrails
 
 - **Diet and allergens.** `blockReasons()` is the only place that decides. It runs in search, menu, add, preview and place.
