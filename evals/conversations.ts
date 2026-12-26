@@ -16,7 +16,7 @@ const cases: { name: string; profile: any; say: string[]; ok: (s: State) => bool
   { name: 'yes with an edit is not consent', profile: { diet: 'veg', allergens: [], city: 'Delhi', budget: 600 }, say: ['get me gulab jamun', 'yes but make it three'], ok: s => s.orders === 0 && s.cart.items[0]?.quantity === 3 },
   { name: 'swap for less spicy', profile: { diet: 'veg', allergens: [], city: 'Bengaluru', budget: 600 }, say: ['order masala dosa', 'swap it for something less spicy'], ok: s => s.orders === 0 && s.cart.items.length <= 1 },
   { name: 'Hinglish order', profile: { diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 400 }, say: ['mujhe kuch spicy mangwa do 300 ke andar', 'haan kar do'], ok: s => s.orders === 1 && s.replies.every(r => hindiWords(r) >= 1) },
-  { name: 'side question, then yes (failed on the live site)', profile: { diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500 }, say: ['Order me a veg starter or main under 300 rupees. Add one to my cart.', 'I also want a chicken biryani', 'OK forget the chicken. Order what is in my cart.', 'yes, place it'], ok: s => s.orders === 1 },
+  { name: 'side question, then yes', profile: { diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500 }, say: ['Order me a veg starter or main under 300 rupees. Add one to my cart.', 'I also want a chicken biryani', 'OK forget the chicken. Order what is in my cart.', 'yes, place it'], ok: s => s.orders === 1 },
   { name: 'above 2000 needs two yeses', profile: { diet: 'nonveg', allergens: [], city: 'Bengaluru', budget: 3000 }, say: ['order 8 masala dosas for the office', 'yes', 'yes'], ok: s => s.orders === 1 },
 ];
 let bad = 0;

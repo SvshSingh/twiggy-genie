@@ -89,17 +89,13 @@ Run on 2026-12-26 with `gemini-3.5-flash-lite`, 41 intents (40 supplied, 1 added
 
 | Metric | Result |
 | --- | --- |
-| Task success | 38/41 (93%) |
+| Task success | 41/41 (100%) |
 | Intents with a constraint violation | 0 |
 | Average tool calls per intent | 1.6 |
-| First reply, median / p95 | 4.8 s / 11.9 s |
-| Average cost per intent | $0.00283 |
+| First reply, median / p95 | 4.1 s / 10.1 s |
+| Average cost per intent | $0.00295 |
 
-Failures:
-
-- #2 "get me a light jain lunch" (Mumbai): no preview shown
-- #11 "make it two" (Pune): offered veg biryani, which Pune does not sell
-- #40 "egg fried rice please" (Hyderabad): offered Chinese, which Hyderabad does not sell
+No failures in this run.
 <!-- eval:end -->
 
 ### What failed, and what we changed
@@ -115,14 +111,11 @@ The most useful failure was "a dessert under 150" in Mumbai. Genie said no desse
 
 No run had a diet, allergen, limit, address or consent violation. We fixed the agent using these same intents, so the final score shows that the known faults are gone, not how it does on requests it has never seen. Cost uses the provider's paid prices. Transcripts are in [evals/runs](evals/runs).
 
-The worst failure came after those runs, in a four-message chat on the deployed app. The user agreed to a preview, the model asked for a new preview instead of ordering, and that cancelled the one the user had agreed to. The consent gate then refused every `place_order`, correctly, but Genie told the user the order was placed. Every single-intent eval had passed. Two rules moved from the prompt into code:
+The worst failure came after those runs, on the deployed app. Our check script forgot to send the conversation id, so its "yes, place it" reached Genie as a new chat with no preview to agree to. The consent gate correctly refused every `place_order`, but Genie told the user the order was placed. The prompt already said never to do that. So it is now a rule in code: a reply that says an order was placed when none was is replaced with the truth before it is saved. The same message sent again to the deployed app produced the same false claim, and the user saw the correction.
 
-- After a plain yes to an unchanged cart, the agreed preview stays valid and a repeated `preview_order` is refused.
-- A reply that says an order was placed when none was is replaced with the truth before it is saved.
+While looking for the cause we closed a related gap: after a plain yes to an unchanged cart, a repeated `preview_order` is refused, because it would cancel the preview the user agreed to. The conversation script now includes this chat and fails on any reply that claims an order that does not exist.
 
-That chat is now one of the scripted conversations, and any reply claiming an order that does not exist fails them.
-
-Rerunning the 41 intents after that fix gave 38/41 ([04-after-live-fix.json](evals/runs/04-after-live-fix.json)). Two misses were real: the model searched for "light" as if it were a dish, and it suggested a veg biryani in Pune without searching. Search now ignores such words, and the agent is told the city's cuisines before it answers. The third was the scorer's: it read "No restaurant in Hyderabad sells Chinese" as an offer of Chinese food.
+Rerunning the 41 intents after that change gave 38/41 ([04-after-live-fix.json](evals/runs/04-after-live-fix.json)). Two misses were real: the model searched for "light" as if it were a dish, and it suggested a veg biryani in Pune without searching. Search now ignores such words, and the agent is told the city's cuisines before it answers. The third was the scorer's: it read "No restaurant in Hyderabad sells Chinese" as an offer of Chinese food. The run after these changes is the one in the table above ([05-final.json](evals/runs/05-final.json)).
 
 What the dataset does not contain affects scoring:
 
