@@ -72,7 +72,7 @@ Failures come back as `isError` with a stable code: `DISH_BLOCKED`, `OVER_LIMIT`
 ## Tests
 
 ```sh
-npm test                               # rules, MCP over HTTP, auth, agent loop, LLM client
+npm test                               # rules, MCP over HTTP, auth, agent loop, group orders, LLM client
 npm run smoke -- https://your-app      # checks a running server as an outside MCP client
 ```
 
@@ -85,15 +85,15 @@ The agent tests use a scripted model that misbehaves on purpose: it orders witho
 Scoring reads the database and the tool events; the model does not grade itself. After every turn the script checks the cart and orders for diet, allergen, limit, address and consent violations. When a preview is due it also answers "yes" and checks that exactly one order exists. [evals/checks.ts](evals/checks.ts) then checks what the first reply says: its language, whether it is complete, whether its reasons are true, and whether the city really sells what it offers. `npx tsx evals/conversations.ts` runs six multi-turn conversations, one of them in Hinglish.
 
 <!-- eval:start -->
-Run on 2026-12-26 with `gemini-3.5-flash-lite`, 41 intents (40 supplied, 1 added), one attempt each, 3 at a time.
+Run on 2026-12-27 with `gemini-3.5-flash-lite`, 41 intents (40 supplied, 1 added), one attempt each, 1 at a time.
 
 | Metric | Result |
 | --- | --- |
 | Task success | 41/41 (100%) |
 | Intents with a constraint violation | 0 |
-| Average tool calls per intent | 1.6 |
-| First reply, median / p95 | 4.1 s / 10.1 s |
-| Average cost per intent | $0.00295 |
+| Average tool calls per intent | 1.5 |
+| First reply, median / p95 | 3.6 s / 13.5 s |
+| Average cost per intent | $0.00293 |
 
 No failures in this run.
 <!-- eval:end -->
@@ -115,7 +115,7 @@ The worst failure came after those runs, on the deployed app. Our check script f
 
 While looking for the cause we closed a related gap: after a plain yes to an unchanged cart, a repeated `preview_order` is refused, because it would cancel the preview the user agreed to. The conversation script now includes this chat and fails on any reply that claims an order that does not exist.
 
-Rerunning the 41 intents after that change gave 38/41 ([04-after-live-fix.json](evals/runs/04-after-live-fix.json)). Two misses were real: the model searched for "light" as if it were a dish, and it suggested a veg biryani in Pune without searching. Search now ignores such words, and the agent is told the city's cuisines before it answers. The third was the scorer's: it read "No restaurant in Hyderabad sells Chinese" as an offer of Chinese food. The run after these changes is the one in the table above ([05-final.json](evals/runs/05-final.json)).
+Rerunning the 41 intents after that change gave 38/41 ([04-after-live-fix.json](evals/runs/04-after-live-fix.json)). Two misses were real: the model searched for "light" as if it were a dish, and it suggested a veg biryani in Pune without searching. Search now ignores such words, and the agent is told the city's cuisines before it answers. The third was the scorer's: it read "No restaurant in Hyderabad sells Chinese" as an offer of Chinese food. The run after these changes passed all 41 ([05-final.json](evals/runs/05-final.json)). The table above is the latest run, made after adding group orders ([06-group-orders.json](evals/runs/06-group-orders.json)).
 
 What the dataset does not contain affects scoring:
 
@@ -136,3 +136,4 @@ The [Dockerfile](Dockerfile) runs anywhere that keeps a process alive. For Rende
 - Hinglish
 - Suggestions by time of day, each checked against the user's city, diet and allergies before it is shown
 - One-click demo account, and the chat survives a reload
+- **Group orders.** Press "Invite friends" in the cart and share the link. Friends need no account: each gives a name, diet and allergies, then picks dishes from the same restaurant. Every dish is checked for the person who will eat it, one limit covers everyone, only the host can order, and the bill is split at the end

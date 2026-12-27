@@ -17,9 +17,11 @@ const dish = z.object({
   allergens: z.array(z.string()), price: z.number().describe('Rupees'), prep_minutes: z.number(), rating: z.number(),
   eta_minutes: z.number().nullable().describe('Preparation plus travel to the user'),
 });
+const item = z.object({ dish_id: z.string(), name: z.string(), quantity: z.number(), unit_price: z.number(), line_total: z.number(), veg_type: z.string(), spice_level: z.number(), allergens: z.array(z.string()) });
 const cart = z.object({
   restaurant: z.object({ id: z.string(), name: z.string(), is_open: z.boolean() }).nullable(),
-  items: z.array(z.object({ dish_id: z.string(), name: z.string(), quantity: z.number(), unit_price: z.number(), line_total: z.number(), veg_type: z.string(), spice_level: z.number(), allergens: z.array(z.string()) })),
+  items: z.array(item),
+  friends: z.array(z.object({ friend: z.string(), items: z.array(item) })).optional().describe('Group order only: dishes friends chose for themselves, included in the total. Only they can change them.'),
   total: z.number().describe('Rupees, all inclusive'), currency: z.string(), eta_minutes: z.number().nullable(), delivery_address: z.string(),
   limits: z.object({ max_total: z.number().nullable(), avoid_allergens: z.array(z.string()), diet: z.string().nullable() }),
   warnings: z.array(z.string()),

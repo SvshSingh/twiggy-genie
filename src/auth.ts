@@ -6,7 +6,7 @@ import { AppError } from './errors.js';
 
 const scrypt = promisify(scryptCb) as (p: string, s: Buffer, n: number) => Promise<Buffer>;
 export const newId = (prefix: string, bytes = 9) => `${prefix}_${randomBytes(bytes).toString('base64url')}`;
-const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+export const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const USER_COLS = 'u.id,u.name,u.email,u.city,u.address,u.lat,u.lng,u.diet,u.allergens,u.budget';
 
 async function hashPassword(pw: string) { const salt = randomBytes(16); return `${salt.toString('hex')}:${(await scrypt(pw, salt, 64)).toString('hex')}`; }

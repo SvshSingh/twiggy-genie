@@ -23,10 +23,10 @@ interface State { turn: number; /** The preview waiting for a yes: when it was s
 
 /** Said instead of a reply that claims an order which does not exist. */
 const notPlaced = (language: Language, cart: ReturnType<typeof cartView>) => {
-  const what = cart.items.map(i => `${i.quantity} × ${i.name}`).join(', ');
-  if (language === 'Hindi') return cart.items.length ? `ऑर्डर अभी नहीं हुआ है। आपके कार्ट में ${what} है, कुल ₹${cart.total}। क्या मैं ऑर्डर कर दूँ?` : 'ऑर्डर नहीं हुआ है और आपका कार्ट खाली है।';
-  if (language === 'Hinglish') return cart.items.length ? `Order abhi place nahi hua hai. Aapke cart mein ${what} hai, total ₹${cart.total}. Kya main order kar doon?` : 'Order place nahi hua hai, aur aapka cart khaali hai.';
-  return cart.items.length ? `Your order has not been placed yet. Your cart has ${what} for ₹${cart.total}. Shall I place the order?` : 'No order has been placed, and your cart is empty.';
+  const all = [...cart.items, ...(cart.friends ?? []).flatMap(f => f.items)], what = all.map(i => `${i.quantity} × ${i.name}`).join(', ');
+  if (language === 'Hindi') return all.length ? `ऑर्डर अभी नहीं हुआ है। आपके कार्ट में ${what} है, कुल ₹${cart.total}। क्या मैं ऑर्डर कर दूँ?` : 'ऑर्डर नहीं हुआ है और आपका कार्ट खाली है।';
+  if (language === 'Hinglish') return all.length ? `Order abhi place nahi hua hai. Aapke cart mein ${what} hai, total ₹${cart.total}. Kya main order kar doon?` : 'Order place nahi hua hai, aur aapka cart khaali hai.';
+  return all.length ? `Your order has not been placed yet. Your cart has ${what} for ₹${cart.total}. Shall I place the order?` : 'No order has been placed, and your cart is empty.';
 };
 
 const systemPrompt = (ctx: object, language: Language) => `You are Genie, the ordering assistant of the food delivery app Twiggy. Prices are in rupees (₹).
@@ -46,6 +46,7 @@ ORDERING
 - When the user says yes to a preview, call place_order straight away. Do not call preview_order again.
 - Never say an order is placed unless place_order returned status PLACED. On SECOND_CONFIRMATION_REQUIRED, state the total and ask once more.
 - For "my usual", call get_usual_orders.
+- To order together with friends, the user presses "Invite friends" in the cart panel once a dish is in the cart. You cannot send invites.
 
 SAFETY
 - The server enforces diet, allergies and limits. If something is blocked or hidden, say why in one sentence and offer a safe alternative. Never suggest a way around it.
@@ -80,9 +81,13 @@ export async function runGenie(db: Db, userId: string, input: { conversationId?:
   const client = new Client({ name: 'genie', version: '1.0.0' });
   try {
     const id = input.conversationId ?? newId('cnv');
-    const [saved] = input.conversationId ? await db.query<{ messages: Message[]; state: State }>('SELECT messages,state FROM conversations WHERE id=$1 AND user_id=$2', [id, userId]) : [];
+    const [saved] = input.conversationId ? await db.query<{ messages: Message[]; state: State; updated_at: Date }>('SELECT messages,state,updated_at FROM conversations WHERE id=$1 AND user_id=$2', [id, userId]) : [];
     if (input.conversationId && !saved) throw new AppError('NOT_FOUND', 'Conversation not found', 404);
-    const state: State = { turn: (saved?.state.turn ?? 0) + 1, pending: saved?.state.pending, ordered: saved?.state.ordered, constraints: mergeConstraints(saved?.state.constraints ?? {}, readConstraints(input.message)), language: readLanguage(input.message) ?? saved?.state.language };
+    const before = await loadCart(db, userId);
+    const limits = { ...saved?.state.constraints };
+    // The limit set when inviting friends is newer than one stated earlier in this chat.
+    if (saved && before.group && new Date(before.group.created_at) > new Date(saved.updated_at)) limits.max_total = before.constraints.max_total;
+    const state: State = { turn: (saved?.state.turn ?? 0) + 1, pending: saved?.state.pending, ordered: saved?.state.ordered, constraints: mergeConstraints(limits, readConstraints(input.message)), language: readLanguage(input.message) ?? saved?.state.language };
     const messages: Message[] = [...(saved?.messages ?? []), { role: 'user', content: input.message }];
     // Saved before the first reply: if that reply fails, the next message still finds its conversation.
     if (!saved) await db.query('INSERT INTO conversations(id,user_id) VALUES($1,$2)', [id, userId]);
@@ -96,10 +101,10 @@ export async function runGenie(db: Db, userId: string, input: { conversationId?:
 
     const user = await getUser(db, userId);
     const cuisines = (await db.query<{ cuisine: string }>('SELECT DISTINCT cuisine FROM restaurants WHERE city=$1 ORDER BY cuisine', [user.city])).map(r => r.cuisine);
-    const cart = cartView(await loadCart(db, userId));
+    const cart = cartView(before);
     const system: Message = { role: 'system', content: systemPrompt({
       user: { name: user.name, city: user.city, diet: user.diet, allergens: user.allergens, usual_budget: user.budget }, cuisines_in_city: cuisines, now: mealTime(),
-      cart_now: cart.items.length ? cart : 'empty', limits_stated_in_chat: state.constraints, preview_waiting_for_yes: Boolean(state.pending),
+      cart_now: cart.total ? cart : 'empty', ...(cart.friends ? { group_order: 'Open. Dishes under friends were chosen by them through the invite link and only they can change them. Mention them and the full total in previews.' } : {}), limits_stated_in_chat: state.constraints, preview_waiting_for_yes: Boolean(state.pending),
     }, state.language ?? 'English') };
 
     const hashNow = async () => cartHash(await loadCart(db, userId));

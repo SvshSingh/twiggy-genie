@@ -15,6 +15,7 @@ One Node process. The MCP tools and the REST API are thin wrappers over the same
 | `src/domain.ts` | Pure rules: diet, allergens, travel time, safe text |
 | `src/cart.ts`, `src/orders.ts` | Cart, confirmation, order lifecycle, simulator |
 | `src/catalogue.ts` | Search and menus |
+| `src/group.ts` | Group orders: invite, friends' dishes, who owes what |
 | `src/mcp.ts` | Tool schemas and error mapping |
 | `src/genie/rules.ts` | What counts as a yes; limits read from the user's words |
 | `src/genie/agent.ts` | Prompt, tool loop, consent gate |
@@ -42,6 +43,16 @@ Two more rules protect the user's yes. If the cart is unchanged after a plain ye
 ## Ask or act
 
 Genie acts when the message gives something to search for: a dish, cuisine, meal type, restaurant or limit. It asks one question when there is nothing to search for ("something nice") or the message points at something missing ("make it two" with an empty cart). To make that decision on facts, every turn includes the current cart, the stated limits and whether a preview is waiting.
+
+## Group orders
+
+The host's cart stays the only cart. Friends' dishes are stored beside it and join it in `loadCart()`, so the total, the limit, the ₹2,000 rule and the confirmation hash cover everyone without a second ordering path.
+
+- **Safety is per person.** A friend's dish is checked against that friend's diet and allergies, when it is added and again at preview and order. If it contains something the host avoids, the host gets a warning, because the food arrives together.
+- **A yes covers only what was shown.** If a friend changes a dish after the preview, the hash no longer matches and the host is asked again. Friends write under the host's cart lock, so nothing slips in while an order is being placed.
+- **Friends are untrusted.** The invite code is 128 random bits. Joining returns a private key, stored hashed, that edits only that friend's dishes. Friends never see the host's address, email, diet or allergies.
+- **Names stay away from the model.** A friend could type an instruction as their name, so tool results say "Friend 1" and only the web page shows the real name.
+- An invite stops working after six hours, or when the order is placed or the host ends it. Once friends have chosen dishes, the restaurant cannot change.
 
 ## Delivery time and money
 

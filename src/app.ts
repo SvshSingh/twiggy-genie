@@ -8,12 +8,13 @@ import { addToCart, cartView, loadCart, setQuantity } from './cart.js';
 import { getMenu, searchRestaurants } from './catalogue.js';
 import { config } from './config.js';
 import type { Db } from './db.js';
-import { CUISINES, type User } from './domain.js';
+import { ALLERGENS, CUISINES, DIETS, type User } from './domain.js';
 import { AppError } from './errors.js';
 import { bus, type UserEvent } from './events.js';
 import { runGenie } from './genie/agent.js';
 import { latestConversation } from './genie/history.js';
 import type { Llm } from './genie/llm.js';
+import { closeGroup, friendView, hostGroup, joinGroup, openGroup, removeFriend, setFriendDish } from './group.js';
 import { createMcpServer } from './mcp.js';
 import { cancelOrder, placeOrder, previewOrder, trackOrder, usualOrders } from './orders.js';
 import { suggestions } from './suggest.js';
@@ -98,6 +99,19 @@ export function createApp(db: Db, llm?: Llm) {
     res.json({ token: await auth.issueToken(db, id, 'mcp', 7) });
   });
 
+  // ---- Group order, for friends without an account ----
+  const friendKey = (r: Request) => r.get('x-friend-key')?.slice(0, 100);
+  app.use('/api/join', limit(300, 60_000, ip));
+  app.get('/api/join/:code', async (req, res) => res.json(await friendView(db, req.params.code, friendKey(req))));
+  app.post('/api/join/:code', authLimit, async (req, res) => {
+    const p = z.object({ name: z.string().trim().min(1).max(30), diet: z.enum(DIETS), allergens: z.array(z.enum(ALLERGENS)).default([]) }).parse(req.body);
+    res.status(201).json(await joinGroup(db, String(req.params.code), p));
+  });
+  app.put('/api/join/:code/dishes/:dishId', async (req, res) => {
+    const { quantity } = z.object({ quantity: z.number().int().min(0).max(10) }).parse(req.body);
+    res.json(await setFriendDish(db, req.params.code, friendKey(req) ?? '', req.params.dishId, quantity));
+  });
+
   // ---- Commerce API ----
   const api = express.Router();
   api.use(requireUser);
@@ -115,6 +129,10 @@ export function createApp(db: Db, llm?: Llm) {
     const { quantity } = z.object({ quantity: z.number().int().min(0).max(50) }).parse(req.body);
     res.json(await setQuantity(db, user(res).id, req.params.dishId, quantity));
   });
+  api.get('/group', async (_req, res) => res.json(await hostGroup(db, user(res).id)));
+  api.post('/group', async (req, res) => res.json(await openGroup(db, user(res).id, z.object({ max_total: z.number().positive().max(100_000).nullable() }).parse(req.body).max_total)));
+  api.delete('/group', async (_req, res) => { await closeGroup(db, user(res).id); res.json({ ok: true }); });
+  api.delete('/group/friends/:id', async (req, res) => res.json(await removeFriend(db, user(res).id, req.params.id)));
   api.post('/orders/preview', async (_req, res) => res.json(await previewOrder(db, user(res).id)));
   api.post('/orders', async (req, res) => {
     const out = await placeOrder(db, user(res).id, z.object({ confirmation_id: z.string() }).parse(req.body).confirmation_id);

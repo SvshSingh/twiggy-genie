@@ -57,6 +57,20 @@ CREATE INDEX IF NOT EXISTS order_events_order ON order_events(order_id);
 CREATE TABLE IF NOT EXISTS conversations (
   id text PRIMARY KEY, user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   messages jsonb NOT NULL DEFAULT '[]', state jsonb NOT NULL DEFAULT '{}', updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS group_orders (
+  id text PRIMARY KEY, host_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  order_id text REFERENCES orders(id) ON DELETE CASCADE, created_at timestamptz NOT NULL DEFAULT now(), closed_at timestamptz);
+CREATE UNIQUE INDEX IF NOT EXISTS group_orders_open ON group_orders(host_id) WHERE closed_at IS NULL;
+CREATE INDEX IF NOT EXISTS group_orders_order ON group_orders(order_id);
+CREATE TABLE IF NOT EXISTS group_friends (
+  id text PRIMARY KEY, group_id text NOT NULL REFERENCES group_orders(id) ON DELETE CASCADE, key_hash text NOT NULL UNIQUE,
+  name text NOT NULL, diet text NOT NULL CHECK (diet IN ('veg','jain','eggetarian','nonveg')), allergens text[] NOT NULL,
+  joined_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS group_friends_group ON group_friends(group_id);
+CREATE TABLE IF NOT EXISTS group_items (
+  friend_id text NOT NULL REFERENCES group_friends(id) ON DELETE CASCADE, dish_id text NOT NULL REFERENCES dishes(id),
+  quantity int NOT NULL CHECK (quantity BETWEEN 1 AND 50), PRIMARY KEY (friend_id, dish_id));
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS friends_only boolean NOT NULL DEFAULT false;
 `;
 
 const dataFile = async (name: string) =>

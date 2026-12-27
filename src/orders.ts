@@ -1,5 +1,5 @@
 import { newId } from './auth.js';
-import { assertOrderable, cartEta, cartHash, cartView, clearCart, loadCart } from './cart.js';
+import { assertOrderable, cartEta, cartHash, cartView, clearCart, lines, loadCart } from './cart.js';
 import { config } from './config.js';
 import type { Db, Queryable } from './db.js';
 import { blockReasons, safeName, type Dish } from './domain.js';
@@ -49,7 +49,10 @@ export async function placeOrder(db: Db, userId: string, confirmationId: string)
     await q.query(`INSERT INTO orders(id,user_id,confirmation_id,restaurant_id,restaurant_name,address,total,eta_minutes,status,next_at)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,'PLACED', now() + $9 * interval '1 second')`,
       [orderId, userId, confirmationId, cart.restaurant!.id, safeName(cart.restaurant!.name), cart.user.address, cart.total, eta, config.simStepSeconds]);
-    for (const i of cart.items) await q.query('INSERT INTO order_items VALUES($1,$2,$3,$4,$5)', [orderId, i.dish.id, safeName(i.dish.name), i.dish.price, i.quantity]);
+    const own = new Set(cart.items.map(i => i.dish.id)), dishes = new Map<string, { dish: Dish; quantity: number }>();
+    for (const i of lines(cart)) dishes.set(i.dish.id, { dish: i.dish, quantity: (dishes.get(i.dish.id)?.quantity ?? 0) + i.quantity });
+    for (const { dish, quantity } of dishes.values()) await q.query('INSERT INTO order_items(order_id,dish_id,name,unit_price,quantity,friends_only) VALUES($1,$2,$3,$4,$5,$6)', [orderId, dish.id, safeName(dish.name), dish.price, quantity, !own.has(dish.id)]);
+    if (cart.group) await q.query('UPDATE group_orders SET order_id=$2, closed_at=now() WHERE id=$1', [cart.group.id, orderId]);
     await q.query(`INSERT INTO order_events(order_id,status) VALUES($1,'PLACED')`, [orderId]);
     await clearCart(q, userId);
     return { status: 'PLACED' as const, order_id: orderId, total: cart.total, eta_minutes: eta, confirmation_id: null, message: `Order placed with ${safeName(cart.restaurant!.name)}.` };
@@ -86,7 +89,7 @@ export async function usualOrders(db: Queryable, userId: string) {
   const rows = await db.query<Dish & { times: number; restaurant_name: string; is_open: boolean; city: string }>(`
     SELECT d.*, h.times, r.name AS restaurant_name, r.is_open, r.city FROM (
       SELECT i.dish_id, count(*)::int AS times, max(o.created_at) AS last FROM order_items i JOIN orders o ON o.id=i.order_id
-      WHERE o.user_id=$1 AND o.status<>'CANCELLED' GROUP BY i.dish_id) h
+      WHERE o.user_id=$1 AND o.status<>'CANCELLED' AND NOT i.friends_only GROUP BY i.dish_id) h
     JOIN dishes d ON d.id=h.dish_id JOIN restaurants r ON r.id=d.restaurant_id ORDER BY h.times DESC, h.last DESC LIMIT 5`, [userId]);
   return { usuals: rows.map(d => ({ dish_id: d.id, name: safeName(d.name), restaurant_id: d.restaurant_id, restaurant: safeName(d.restaurant_name), price: d.price, times_ordered: d.times,
     available: d.is_open && d.city === user.city && !blockReasons(d, user).length })) };

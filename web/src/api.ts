@@ -1,9 +1,12 @@
 export interface Me { id: string; name: string; email: string | null; city: string; address: string; lat: number; lng: number; diet: string; allergens: string[]; budget: number }
-export interface Cart { restaurant: { id: string; name: string } | null; items: { dish_id: string; name: string; quantity: number; unit_price: number; line_total: number; veg_type: string }[]; total: number; eta_minutes: number | null; delivery_address: string; warnings: string[] }
+interface Item { dish_id: string; name: string; quantity: number; line_total: number; veg_type: string }
+export interface Cart { restaurant: { id: string; name: string } | null; items: Item[]; friends?: { friend: string; items: Item[] }[]; limits: { max_total: number | null }; total: number; eta_minutes: number | null; delivery_address: string; warnings: string[] }
 export interface Order { order_id: string; status: string; restaurant: string; total: number; eta_minutes: number; can_cancel: boolean; items: { name: string; quantity: number }[] }
+export interface Group { code: string; state: 'open' | 'ordered'; order_id: string | null; friends: { id: string; name: string; label: string; diet: string; allergens: string[]; items: Item[]; total: number }[]; your_total: number; total: number }
+export const LABEL: Record<string, string> = { PLACED: 'Placed', ACCEPTED: 'Accepted', PREPARING: 'Being prepared', OUT_FOR_DELIVERY: 'Out for delivery', DELIVERED: 'Delivered', CANCELLED: 'Cancelled' };
 
-export async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const r = await fetch(`/api${path}`, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+export async function api<T = any>(path: string, method = 'GET', body?: unknown, friendKey?: string): Promise<T> {
+  const r = await fetch(`/api${path}`, { method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(friendKey ? { 'x-friend-key': friendKey } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error?.message ?? 'Request failed'), { status: r.status });
   return j;

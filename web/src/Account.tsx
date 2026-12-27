@@ -2,8 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { api, type Me } from './api.js';
 
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'];
-const DIETS = [['veg', 'Vegetarian'], ['eggetarian', 'Vegetarian + egg'], ['jain', 'Jain'], ['nonveg', 'Non-vegetarian']];
-const ALLERGENS = [['peanut', 'Peanut'], ['tree_nut', 'Tree nuts'], ['dairy', 'Dairy'], ['gluten', 'Gluten'], ['soy', 'Soy'], ['egg', 'Egg'], ['shellfish', 'Shellfish']];
+export const DIETS = [['veg', 'Vegetarian'], ['eggetarian', 'Vegetarian + egg'], ['jain', 'Jain'], ['nonveg', 'Non-vegetarian']];
+export const ALLERGENS = [['peanut', 'Peanut'], ['tree_nut', 'Tree nuts'], ['dairy', 'Dairy'], ['gluten', 'Gluten'], ['soy', 'Soy'], ['egg', 'Egg'], ['shellfish', 'Shellfish']];
 
 function ProfileFields({ me }: { me?: Me }) {
   const [at, setAt] = useState<{ lat: number; lng: number } | null>(null);
