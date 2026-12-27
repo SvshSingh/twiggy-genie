@@ -134,4 +134,5 @@ The [Dockerfile](Dockerfile) runs anywhere that keeps a process alive. For Rende
 - Order status pushed into the chat over SSE
 - Voice in and out using the browser's speech APIs (speech input depends on the browser; Chrome supports it)
 - Hinglish
-- Suggestions by time of day
+- Suggestions by time of day, each checked against the user's city, diet and allergies before it is shown
+- One-click demo account, and the chat survives a reload

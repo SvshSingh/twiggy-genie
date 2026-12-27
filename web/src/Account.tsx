@@ -38,9 +38,14 @@ export function Account({ onDone }: { onDone: (m: Me) => void }) {
     try { onDone(await api<Me>(signup ? '/auth/signup' : '/auth/login', 'POST', signup ? { ...read(form), ...cred } : cred)); }
     catch (x) { setError((x as Error).message); setBusy(false); }
   }
+  async function demo() {
+    setBusy(true); setError('');
+    try { onDone(await api<Me>('/auth/demo', 'POST')); } catch (x) { setError((x as Error).message); setBusy(false); }
+  }
   return <main className="account">
     <section className="pitch"><b className="brand">Twiggy Genie</b><h1>Say what you feel like eating.</h1>
-      <p>Genie finds it, checks it against your diet and allergies, and orders only after you say yes.</p></section>
+      <p>Genie finds it, checks it against your diet and allergies, and orders only after you say yes.</p>
+      <div className="demo"><button type="button" disabled={busy} onClick={demo}>Try a demo account</button><small>No sign-up. Vegetarian, allergic to peanuts, in Bengaluru. No real food is ordered.</small></div></section>
     <form onSubmit={submit}>
       <h2>{signup ? 'Create your account' : 'Log in'}</h2>
       <label>Email<input name="email" type="email" required autoComplete="email" /></label>

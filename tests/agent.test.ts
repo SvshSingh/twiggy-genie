@@ -3,11 +3,12 @@ import type { Llm, Message } from '../src/genie/llm.js';
 import { startServer, type TestServer } from './helpers.js';
 
 /** A scripted model: each entry is one reply, either text or [tool, args]. It is allowed to misbehave. */
-let script: (string | [string, object] | { cut: string })[] = [];
+let script: (string | [string, object] | { cut: string } | Error)[] = [];
 let lastMessages: Message[] = [];
 const llm: Llm = async (messages, _tools, onText) => {
   lastMessages = structuredClone(messages);
   const next = script.shift() ?? 'done';
+  if (next instanceof Error) throw next;
   if (!Array.isArray(next) && typeof next === 'object') { onText(next.cut); return { text: next.cut, toolCalls: [], usage: { input: 10, output: 5 }, cutOff: true }; }
   if (typeof next === 'string') { onText(next); return { text: next, toolCalls: [], usage: { input: 10, output: 5 } }; }
   return { text: '', toolCalls: [{ id: `c${script.length}`, type: 'function', function: { name: next[0], arguments: JSON.stringify(next[1]) } }], usage: { input: 10, output: 5 } };
@@ -102,4 +103,27 @@ test('a claim that an order was placed is replaced when there is no order', asyn
   await say('hm', 'ok');
   expect(JSON.stringify(lastMessages)).not.toContain('placed successfully');
   expect((await say('yes', ['place_order', { confirmation_id: 'x' }], 'Order placed!')).results[0].result.status).toBe('PLACED');
+});
+
+const get = async (path: string, t = token) => (await fetch(s.base + path, { headers: { authorization: `Bearer ${t}` } })).json() as Promise<any>;
+
+test('when the first reply fails, the next message still works', async () => {
+  expect((await say('hello', new Error('provider down'))).error).toBeTruthy();
+  expect(await get('/api/conversations/latest')).toEqual({ id: null, messages: [] });
+  const b = await say('hello again', 'Hi!');
+  expect(b.error).toBeUndefined();
+  expect(reply(b.events)).toBe('Hi!');
+});
+
+test('the latest conversation comes back after a reload, for its owner only', async () => {
+  await say('order D0002', ['add_to_cart', { dish_id: 'D0002' }], ['preview_order', {}], 'Shall I?');
+  const a = await get('/api/conversations/latest');
+  expect(a.id).toBe(conv);
+  expect(a.messages.map((m: any) => [m.from, m.text])).toEqual([['you', 'order D0002'], ['genie', 'Shall I?']]);
+  expect(a.messages[1].steps.map((x: any) => [x.name, x.ok])).toEqual([['add_to_cart', true], ['preview_order', true]]);
+  expect(a.messages[1]).toMatchObject({ waiting: true, preview: { cart: { items: [{ dish_id: 'D0002' }] } } });
+  expect((await get('/api/conversations/latest', await s.token({ diet: 'veg' }))).messages).toEqual([]);
+  await say('yes', ['place_order', { confirmation_id: 'x' }], 'Order placed!');
+  expect((await get('/api/conversations/latest')).messages.at(-1)).toMatchObject({ text: 'Order placed!', steps: [{ name: 'place_order', ok: true }] });
+  expect(await get('/api/suggestions')).toContain('My usual');
 });

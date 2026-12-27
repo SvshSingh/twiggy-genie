@@ -12,9 +12,11 @@ import { CUISINES, type User } from './domain.js';
 import { AppError } from './errors.js';
 import { bus, type UserEvent } from './events.js';
 import { runGenie } from './genie/agent.js';
+import { latestConversation } from './genie/history.js';
 import type { Llm } from './genie/llm.js';
 import { createMcpServer } from './mcp.js';
 import { cancelOrder, placeOrder, previewOrder, trackOrder, usualOrders } from './orders.js';
+import { suggestions } from './suggest.js';
 
 const profileSchema = z.object({
   name: z.string().max(80).optional(), city: z.string().max(40), address: z.string().max(200).optional(),
@@ -83,6 +85,12 @@ export function createApp(db: Db, llm?: Llm) {
     setCookie(res, await auth.issueToken(db, id, 'web', 7));
     res.json(await auth.getUser(db, id));
   });
+  // A fresh guest per click, so people trying the demo never share a cart.
+  app.post('/api/auth/demo', authLimit, async (_req, res) => {
+    const id = await auth.createUser(db, { city: 'Bengaluru', diet: 'veg', allergens: ['peanut'], budget: 500 });
+    setCookie(res, await auth.issueToken(db, id, 'web', 7));
+    res.status(201).json(await auth.getUser(db, id));
+  });
   app.post('/api/auth/logout', async (req, res) => { const t = cookie(req); if (t) await auth.revokeToken(db, t); res.clearCookie('twiggy', { path: '/' }); res.json({ ok: true }); });
   app.post('/api/eval/token', limit(120, 60_000, ip), async (req, res) => {
     if (!config.evalTokenEnabled) throw new AppError('NOT_FOUND', 'Not found', 404);
@@ -129,6 +137,8 @@ export function createApp(db: Db, llm?: Llm) {
     res.write(': ok\n\n');
     req.on('close', () => { clearInterval(beat); bus.off(id, on); });
   });
+  api.get('/suggestions', async (_req, res) => res.json(await suggestions(db, user(res))));
+  api.get('/conversations/latest', async (_req, res) => res.json(await latestConversation(db, user(res).id)));
   api.post('/chat', limit(20, 60_000, ip), async (req, res) => {
     const b = z.object({ conversation_id: z.string().max(100).optional(), message: z.string().trim().min(1).max(1000) }).parse(req.body);
     const send = sse(res);

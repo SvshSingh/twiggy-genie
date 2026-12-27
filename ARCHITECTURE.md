@@ -18,6 +18,7 @@ One Node process. The MCP tools and the REST API are thin wrappers over the same
 | `src/mcp.ts` | Tool schemas and error mapping |
 | `src/genie/rules.ts` | What counts as a yes; limits read from the user's words |
 | `src/genie/agent.ts` | Prompt, tool loop, consent gate |
+| `src/genie/history.ts`, `src/suggest.ts` | Saved chat for a reload; opening suggestions |
 | `src/app.ts` | HTTP, auth, SSE, `/mcp` |
 
 ## Why the confirmation id lives in code

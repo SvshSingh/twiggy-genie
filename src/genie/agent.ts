@@ -7,6 +7,7 @@ import type { Db } from '../db.js';
 import type { Constraints } from '../domain.js';
 import { AppError } from '../errors.js';
 import { createMcpServer } from '../mcp.js';
+import { hourInIndia } from '../suggest.js';
 import { openAiCompatible, type Llm, type Message, type ToolDef, type Usage } from './llm.js';
 import { claimsPlaced, isPlainYes, mergeConstraints, readConstraints, readLanguage, type Language } from './rules.js';
 
@@ -60,7 +61,7 @@ CONTEXT (trusted, from Twiggy)
 ${JSON.stringify(ctx)}`;
 
 function mealTime() {
-  const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Asia/Kolkata' }).format(new Date()));
+  const hour = hourInIndia();
   return { hour_ist: hour, meal: hour < 5 ? 'late night' : hour < 11 ? 'breakfast' : hour < 16 ? 'lunch' : hour < 19 ? 'evening snack' : hour < 23 ? 'dinner' : 'late night' };
 }
 
@@ -83,6 +84,8 @@ export async function runGenie(db: Db, userId: string, input: { conversationId?:
     if (input.conversationId && !saved) throw new AppError('NOT_FOUND', 'Conversation not found', 404);
     const state: State = { turn: (saved?.state.turn ?? 0) + 1, pending: saved?.state.pending, ordered: saved?.state.ordered, constraints: mergeConstraints(saved?.state.constraints ?? {}, readConstraints(input.message)), language: readLanguage(input.message) ?? saved?.state.language };
     const messages: Message[] = [...(saved?.messages ?? []), { role: 'user', content: input.message }];
+    // Saved before the first reply: if that reply fails, the next message still finds its conversation.
+    if (!saved) await db.query('INSERT INTO conversations(id,user_id) VALUES($1,$2)', [id, userId]);
     emit({ type: 'conversation', id });
 
     // Genie is an ordinary MCP client of the same server that Claude or Cursor connect to.

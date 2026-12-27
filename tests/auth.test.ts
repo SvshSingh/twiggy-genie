@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'vitest';
+import { createUser, getUser } from '../src/auth.js';
+import { suggestions } from '../src/suggest.js';
 import { startServer, type TestServer } from './helpers.js';
 
 let s: TestServer;
@@ -40,3 +42,26 @@ test('REST API enforces the same guardrails', async () => {
   expect((await s.post('/api/cart/items', { dish_id: 'D0002' }, t)).status).toBe(422);
   expect((await s.post('/api/orders', { confirmation_id: 'x' }, t)).status).toBe(409);
 });
+
+test('each demo click signs in a separate guest', async () => {
+  const [a, b] = await Promise.all([1, 2].map(() => s.post('/api/auth/demo', {})));
+  expect(a!.status).toBe(201);
+  expect(a!.headers.get('set-cookie')).toMatch(/HttpOnly/i);
+  const [x, y]: any[] = [await a!.json(), await b!.json()];
+  expect(x).toMatchObject({ diet: 'veg', allergens: ['peanut'], email: null });
+  expect(x.id).not.toBe(y.id);
+});
+
+test('every suggestion can be ordered, in every city, for every diet, at any hour', async () => {
+  for (const city of ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune']) {
+    const sells = new Set((await s.db.query<{ cuisine: string }>('SELECT DISTINCT cuisine FROM restaurants WHERE city=$1', [city])).map(r => r.cuisine));
+    for (const diet of ['veg', 'jain', 'nonveg']) for (const hour of [2, 8, 13, 17, 20]) {
+      const user = await getUser(s.db, await createUser(s.db, { city, diet, allergens: ['peanut'] }));
+      const out = await suggestions(s.db, user, hour);
+      expect(out.length).toBeGreaterThanOrEqual(2);
+      expect(new Set(out).size).toBe(out.length);
+      expect(out).not.toContain('My usual');
+      for (const [word, cuisine] of [['iryani', 'Biryani'], ['healthy', 'Healthy'], ['North Indian', 'North Indian'], ['South Indian', 'South Indian'], ['meetha', 'Desserts'], ['chaat', 'Street Food']]) if (out.some(t => t.includes(word!))) expect(sells).toContain(cuisine);
+    }
+  }
+}, 60_000);
