@@ -6,6 +6,12 @@ Order food by chatting, from Twiggy's own web app or from any MCP client such as
 - **MCP endpoint:** `https://twiggy-genie-eyeb.onrender.com/mcp` (Streamable HTTP, bearer token)
 - **Design and trade-offs:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
+## How it works
+
+![System map: friends, the web app and outside assistants all reach one set of ordering code, which checks every rule before anything is saved in Postgres](docs/architecture.svg)
+
+![Life of an order in six steps: ask, search, add to cart, preview, say yes, place, with what the code checks at each step and what happens if a check fails](docs/order-lifecycle.svg)
+
 ## Run it
 
 Needs Node 20.12 or newer. No database to install: without `DATABASE_URL` it uses an embedded Postgres.

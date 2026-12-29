@@ -1,12 +1,6 @@
 # Architecture
 
-```
-Claude / Cursor / Inspector ──HTTP + bearer──► /mcp ──┐
-                                                      ├─► MCP tools ─┐
-Browser ──► /api/chat ──► Genie agent ──in-memory MCP─┘              ├─► services ─► Postgres
-   ▲  └───► /api/* (REST) ───────────────────────────────────────────┘      │
-   └─────── /api/events (SSE) ◄──────────── order simulator ◄───────────────┘
-```
+![System map: friends, the web app and outside assistants all reach one set of ordering code, which checks every rule before anything is saved in Postgres](docs/architecture.svg)
 
 One Node process. The MCP tools and the REST API are thin wrappers over the same functions in `cart.ts`, `catalogue.ts` and `orders.ts`, so a rule written once applies on every route. Genie is an ordinary MCP client: it lists and calls the same tools as Claude, over an in-memory transport.
 
@@ -23,6 +17,8 @@ One Node process. The MCP tools and the REST API are thin wrappers over the same
 | `src/app.ts` | HTTP, auth, SSE, `/mcp` |
 
 ## Why the confirmation id lives in code
+
+![Life of an order in six steps: ask, search, add to cart, preview, say yes, place, with what the code checks at each step and what happens if a check fails](docs/order-lifecycle.svg)
 
 A prompt is a request; a database row is a fact. `preview_order` stores a random id with the user, a hash of the cart (dishes, quantities, prices, address, limit) and an expiry. `place_order` succeeds only if the row exists, belongs to this user, is unused and unexpired, and the hash still matches. It then repeats every diet, allergen and opening check. The cart row is locked for the whole transaction and `orders.confirmation_id` is unique, so a double click cannot order twice.
 
